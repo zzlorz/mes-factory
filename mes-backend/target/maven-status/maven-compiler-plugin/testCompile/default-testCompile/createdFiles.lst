@@ -1,0 +1,4 @@
+com\factory\mes\service\MesExtensionsUnitTest.class
+com\factory\mes\service\WipStateMachineServiceTest.class
+com\factory\mes\service\RecipePyramidServiceTest.class
+com\factory\mes\security\AuthSecurityTest.class

@@ -1,0 +1,5 @@
+# Created at 2026-11-27T17:10:57.884
+Boot Manifest-JAR contains absolute paths in classpath 'D:\新建文件夹\factory-project\mes-backend\target\test-classes'
+Hint: <argLine>-Djdk.net.URLClassPath.disableClassPathURLCheck=true</argLine>
+'other' has different root
+
