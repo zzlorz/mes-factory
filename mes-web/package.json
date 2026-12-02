@@ -10,7 +10,9 @@
   },
   "dependencies": {
     "@antv/x6": "^2.18.1",
+    "@types/three": "^0.187.0",
     "lucide-vue-next": "^0.460.0",
+    "three": "^0.187.0",
     "vue": "^3.5.13"
   },
   "devDependencies": {

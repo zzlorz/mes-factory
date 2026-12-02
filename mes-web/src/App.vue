@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Activity,
   BarChart3,
+  Box,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
@@ -10,6 +11,7 @@ import {
   Cpu,
   Factory,
   Layers,
+  LayoutDashboard,
   LogOut,
   Menu,
   Moon,
@@ -20,9 +22,11 @@ import {
   Sun,
   UserCheck,
   Workflow,
-  Wrench
+  Wrench,
+  X
 } from 'lucide-vue-next'
 import WorkshopTwinView from './components/WorkshopTwinView.vue'
+import DashboardHomePanel, { type HomeShortcutItem } from './components/DashboardHomePanel.vue'
 import ProcessRouteDesigner from './components/ProcessRouteDesigner.vue'
 import WipPassTerminal from './components/WipPassTerminal.vue'
 import TelemetryWaveformPanel from './components/TelemetryWaveformPanel.vue'
@@ -34,35 +38,24 @@ import EquipmentAndonPanel from './components/EquipmentAndonPanel.vue'
 import QualityAnalyticsPanel from './components/QualityAnalyticsPanel.vue'
 import IamManagementPanel from './components/IamManagementPanel.vue'
 import LoginView from './components/LoginView.vue'
-import type { GatewayStatus, TwinOverview } from './types/mes'
+import type { GatewayStatus, TabKey, TwinOverview } from './types/mes'
 import { mesApi } from './api/mesApi'
 import { useAuth } from './composables/useAuth'
 
-export type TabKey =
-  | 'twin'
-  | 'equipment'
-  | 'quality'
-  | 'pyramid'
-  | 'workorder'
-  | 'execution'
-  | 'feeding'
-  | 'route'
-  | 'wip'
-  | 'telemetry'
-  | 'iam'
+export type { TabKey }
 
 interface MenuItem {
   key: TabKey
   label: string
   icon: any
-  module: 'twin' | 'recipe' | 'execution' | 'iam'
+  module: 'home' | 'twin' | 'recipe' | 'execution' | 'iam'
   permission: string
   desc: string
   badge?: string
 }
 
 const isCollapsed = ref(true)
-const activeTab = ref<TabKey>('pyramid')
+const activeTab = ref<TabKey>('home')
 const overview = ref<TwinOverview | null>(null)
 const liveGateway = ref<GatewayStatus | null>(null)
 const wsConnected = ref(false)
@@ -99,6 +92,21 @@ const { isAuthenticated, authUser, authChannel, updateUser, clearSession, hasPer
 
 const menuGroups = [
   {
+    id: 'home',
+    name: '生产总控工作台',
+    icon: LayoutDashboard,
+    items: [
+      {
+        key: 'home',
+        label: '控制台首页',
+        icon: LayoutDashboard,
+        module: 'home',
+        permission: '',
+        desc: '全厂运营总览、产线健康矩阵、待办告警联动与标准作业快速导航'
+      }
+    ] as MenuItem[]
+  },
+  {
     id: 'twin',
     name: '车间监视与数字孪生',
     icon: Factory,
@@ -110,6 +118,14 @@ const menuGroups = [
         module: 'twin',
         permission: 'view:twin',
         desc: 'WS-A1 车间设备运行状态、温度扭矩遥测与实时 OEE / FPY 综合看板'
+      },
+      {
+        key: 'twin3d',
+        label: '3D 产线孪生 (Three.js)',
+        icon: Box,
+        module: 'twin',
+        permission: 'view:twin',
+        desc: '基于 Three.js 实时渲染全厂生产线状态、工位设备立体模型与安灯信号灯'
       },
       {
         key: 'equipment',
@@ -220,9 +236,26 @@ const visibleMenuGroups = computed(() => {
   return menuGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => hasPermission(item.permission))
+      items: group.items.filter((item) => !item.permission || hasPermission(item.permission))
     }))
     .filter((group) => group.items.length > 0)
+})
+
+const quickShortcuts = computed<HomeShortcutItem[]>(() => {
+  const list: HomeShortcutItem[] = []
+  for (const g of visibleMenuGroups.value) {
+    if (g.id === 'home') continue
+    for (const item of g.items) {
+      list.push({
+        key: item.key,
+        label: item.label,
+        desc: item.desc,
+        groupName: g.name,
+        icon: item.icon
+      })
+    }
+  }
+  return list
 })
 
 const currentItem = computed(() => {
@@ -241,30 +274,128 @@ const currentGroup = computed(() => {
   )
 })
 
+const openedTabKeys = ref<TabKey[]>(['home'])
+
+const visibleTabMap = computed(() => {
+  const map = new Map<TabKey, MenuItem>()
+  for (const g of visibleMenuGroups.value) {
+    for (const item of g.items) {
+      map.set(item.key, item)
+    }
+  }
+  return map
+})
+
+const openedTabs = computed(() => {
+  return openedTabKeys.value
+    .map((key) => visibleTabMap.value.get(key))
+    .filter((item): item is MenuItem => Boolean(item))
+})
+
+function ensureTabOpened(key: TabKey) {
+  if (!visibleTabMap.value.has(key)) return
+  if (!openedTabKeys.value.includes(key)) {
+    openedTabKeys.value.push(key)
+  }
+}
+
+function closeTab(key: TabKey) {
+  if (key === 'home' || openedTabs.value.length <= 1) return
+  const currentList = openedTabs.value.map((t) => t.key)
+  const idx = currentList.indexOf(key)
+  if (idx < 0) return
+  const nextKeys = currentList.filter((k) => k !== key)
+  openedTabKeys.value = nextKeys
+  if (activeTab.value === key && nextKeys.length > 0) {
+    activeTab.value = nextKeys[Math.min(idx, nextKeys.length - 1)]
+  }
+}
+
+function closeOtherTabs() {
+  if (visibleTabMap.value.has(activeTab.value) && activeTab.value !== 'home') {
+    openedTabKeys.value = ['home', activeTab.value]
+  } else {
+    openedTabKeys.value = ['home']
+  }
+}
+
 let manualWsClose = false
 let wsRetryTimer: any = null
 
 function ensureAccessibleTab() {
   const groups = visibleMenuGroups.value
   if (groups.length === 0) return
-  const exists = groups.some((g) => g.items.some((item) => item.key === activeTab.value))
+  const cleaned = openedTabKeys.value.filter((k) => visibleTabMap.value.has(k))
+  if (!cleaned.includes('home') && visibleTabMap.value.has('home')) {
+    cleaned.unshift('home')
+  }
+  openedTabKeys.value = cleaned
+  const exists = visibleTabMap.value.has(activeTab.value)
   if (!exists) {
     activeTab.value = groups[0].items[0].key
+  }
+  ensureTabOpened(activeTab.value)
+}
+
+let hoverExpandTimer: ReturnType<typeof setTimeout> | null = null
+let hoverCollapseTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearSidebarTimers() {
+  if (hoverExpandTimer) {
+    clearTimeout(hoverExpandTimer)
+    hoverExpandTimer = null
+  }
+  if (hoverCollapseTimer) {
+    clearTimeout(hoverCollapseTimer)
+    hoverCollapseTimer = null
   }
 }
 
 function toggleSidebar() {
+  clearSidebarTimers()
   isCollapsed.value = !isCollapsed.value
+}
+
+function collapseSidebarNow() {
+  clearSidebarTimers()
+  isCollapsed.value = true
+}
+
+function onSidebarMouseEnter() {
+  if (hoverCollapseTimer) {
+    clearTimeout(hoverCollapseTimer)
+    hoverCollapseTimer = null
+  }
+  if (isCollapsed.value && !hoverExpandTimer) {
+    hoverExpandTimer = setTimeout(() => {
+      isCollapsed.value = false
+      hoverExpandTimer = null
+    }, 180)
+  }
+}
+
+function onSidebarMouseLeave() {
+  if (hoverExpandTimer) {
+    clearTimeout(hoverExpandTimer)
+    hoverExpandTimer = null
+  }
+  if (!isCollapsed.value && !hoverCollapseTimer) {
+    hoverCollapseTimer = setTimeout(() => {
+      isCollapsed.value = true
+      hoverCollapseTimer = null
+    }, 320)
+  }
 }
 
 function selectTab(key: TabKey) {
   activeTab.value = key
-  isCollapsed.value = true
+  ensureTabOpened(key)
+  collapseSidebarNow()
 }
 
 function handleEscapeKey(e: KeyboardEvent) {
   if (e.key === 'Escape' && !isCollapsed.value) {
-    isCollapsed.value = true
+    collapseSidebarNow()
   }
 }
 
@@ -373,14 +504,24 @@ async function handleLogout() {
   disconnectWs()
   overview.value = null
   lastError.value = ''
+  activeTab.value = 'home'
+  openedTabKeys.value = ['home']
   clearSession('已安全退出或交接班，请使用工号密码或 RFID 工牌重新登录')
 }
+
+watch(activeTab, (key) => {
+  if (isAuthenticated.value) {
+    ensureTabOpened(key)
+  }
+})
 
 watch(isAuthenticated, (authed) => {
   if (!authed) {
     disconnectWs()
     overview.value = null
     lastError.value = ''
+    activeTab.value = 'home'
+    openedTabKeys.value = ['home']
   }
 })
 
@@ -396,6 +537,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearInterval(timer)
+  clearSidebarTimers()
   window.removeEventListener('keydown', handleEscapeKey)
   disconnectWs()
 })
@@ -410,7 +552,11 @@ onBeforeUnmount(() => {
   />
   <div v-else class="app-layout" :class="{ 'sidebar-collapsed': isCollapsed }">
     <!-- ==================== 左侧传统菜单栏 (Left Sidebar) ==================== -->
-    <aside class="sidebar">
+    <aside
+      class="sidebar"
+      @mouseenter="onSidebarMouseEnter"
+      @mouseleave="onSidebarMouseLeave"
+    >
       <!-- 顶部系统品牌标识 -->
       <div class="sidebar-brand">
         <div class="brand-logo">
@@ -474,7 +620,7 @@ onBeforeUnmount(() => {
     <div
       v-if="!isCollapsed"
       class="sidebar-backdrop"
-      @click="isCollapsed = true"
+      @click="collapseSidebarNow"
     ></div>
 
     <!-- ==================== 右侧主体内容区域 (Right Main Area) ==================== -->
@@ -544,15 +690,60 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
+      <!-- 已打开页签快捷切换栏 (Opened Tabs Bar) -->
+      <div class="tabs-bar" v-if="openedTabs.length > 0">
+        <div class="tabs-scroll">
+          <button
+            v-for="tab in openedTabs"
+            :key="tab.key"
+            class="opened-tab-chip"
+            :class="{ active: activeTab === tab.key }"
+            :title="tab.desc"
+            @click="selectTab(tab.key)"
+            @auxclick.middle.prevent="closeTab(tab.key)"
+          >
+            <span class="tab-dot" v-if="activeTab === tab.key"></span>
+            <component :is="tab.icon" :size="13" class="tab-icon" />
+            <span class="tab-label">{{ tab.label }}</span>
+            <span
+              v-if="openedTabs.length > 1 && tab.key !== 'home'"
+              class="tab-close-btn"
+              title="关闭此页签"
+              @click.stop="closeTab(tab.key)"
+            >
+              <X :size="12" />
+            </span>
+          </button>
+        </div>
+
+        <div class="tabs-actions" v-if="openedTabs.length > (activeTab === 'home' ? 1 : 2)">
+          <button
+            class="close-others-btn"
+            title="保留首页与当前页签，关闭其余页签"
+            @click="closeOtherTabs"
+          >
+            关闭其他
+          </button>
+        </div>
+      </div>
+
       <!-- 核心页面视图挂载区 (Content Body) -->
       <main class="content-body">
         <div v-if="lastError" class="alert-box error mb-3">
           <strong>系统提示：</strong> {{ lastError }}
         </div>
 
-        <WorkshopTwinView
-          v-if="activeTab === 'twin'"
+        <DashboardHomePanel
+          v-if="activeTab === 'home'"
           :overview="overview"
+          :shortcuts="quickShortcuts"
+          @navigate="selectTab"
+          @refresh="fetchOverview"
+        />
+        <WorkshopTwinView
+          v-else-if="activeTab === 'twin' || activeTab === 'twin3d'"
+          :overview="overview"
+          :default-view-mode="activeTab === 'twin3d' ? '3d' : '2d'"
           @refresh="fetchOverview"
         />
         <EquipmentAndonPanel
@@ -1047,6 +1238,118 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   color: var(--text-secondary);
   white-space: nowrap;
+}
+
+/* 已打开页签快捷切换栏 */
+.tabs-bar {
+  height: 38px;
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.tabs-scroll {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+  flex: 1;
+  padding: 4px 0;
+}
+
+.tabs-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.opened-tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.opened-tab-chip:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-card-hover);
+  color: var(--text-primary);
+}
+
+.opened-tab-chip.active {
+  background: var(--accent-cyan-subtle);
+  border-color: var(--border-accent);
+  color: var(--text-cyan);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-cyan);
+  flex-shrink: 0;
+}
+
+.tab-icon {
+  flex-shrink: 0;
+}
+
+.tab-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  margin-left: 2px;
+  transition: all 0.14s ease;
+}
+
+.tab-close-btn:hover {
+  background: var(--status-alarm-bg);
+  color: var(--text-alarm);
+}
+
+.tabs-actions {
+  flex-shrink: 0;
+}
+
+.close-others-btn {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.close-others-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
 }
 
 /* 核心内容滚动视图 */

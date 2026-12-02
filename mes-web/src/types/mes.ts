@@ -477,3 +477,18 @@ export interface QualityAnalyticsDashboard {
   ngHoldWips: MesWipSn[]
   tickets: MesReworkTicket[]
 }
+
+export type TabKey =
+  | 'home'
+  | 'twin'
+  | 'twin3d'
+  | 'equipment'
+  | 'quality'
+  | 'pyramid'
+  | 'workorder'
+  | 'execution'
+  | 'feeding'
+  | 'route'
+  | 'wip'
+  | 'telemetry'
+  | 'iam'

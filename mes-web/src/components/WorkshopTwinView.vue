@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   Activity,
   AlertTriangle,
+  Box,
   Cpu,
   Gauge,
   Layers,
+  LayoutGrid,
   Radio,
   RefreshCw,
   Sliders,
@@ -14,21 +16,55 @@ import {
 import type { MesStation, TwinOverview } from '../types/mes'
 import { mesApi } from '../api/mesApi'
 import { useAuth } from '../composables/useAuth'
+import WorkshopTwin3DCanvas from './WorkshopTwin3DCanvas.vue'
 
 const { hasPermission, canAccessLine } = useAuth()
 const canControlStation = hasPermission('action:station:control')
 
 const props = defineProps<{
   overview: TwinOverview | null
+  defaultViewMode?: '2d' | '3d'
 }>()
 
 const emit = defineEmits<{
   (e: 'refresh'): void
 }>()
 
-const lineMode = ref<'SLV' | 'SMT'>('SLV')
+const viewMode = ref<'2d' | '3d'>(props.defaultViewMode || '2d')
+const lineMode = ref<'ALL' | 'SLV' | 'SMT'>(
+  props.defaultViewMode === '3d'
+    ? 'ALL'
+    : canAccessLine('LINE-SLV-03')
+      ? 'SLV'
+      : 'SMT'
+)
 const selectedStationCode = ref<string>('030-0')
 const switchingStatus = ref(false)
+
+watch(
+  () => props.defaultViewMode,
+  (m) => {
+    if (m) {
+      viewMode.value = m
+      if (m === '3d') lineMode.value = 'ALL'
+      else if (lineMode.value === 'ALL') lineMode.value = canAccessLine('LINE-SLV-03') ? 'SLV' : 'SMT'
+    }
+  }
+)
+
+function switchViewMode(mode: '2d' | '3d') {
+  viewMode.value = mode
+  if (mode === '3d') {
+    lineMode.value = 'ALL'
+  } else if (lineMode.value === 'ALL') {
+    lineMode.value = canAccessLine('LINE-SLV-03') ? 'SLV' : 'SMT'
+  }
+}
+
+const effective2dLineMode = computed<'SLV' | 'SMT'>(() => {
+  if (lineMode.value === 'SMT' || !canAccessLine('LINE-SLV-03')) return 'SMT'
+  return 'SLV'
+})
 
 /**
  * 2D 孪生车间标准工位坐标映射表 (严谨间距，彻底消除堆叠与重合)
@@ -67,7 +103,9 @@ function getStationPos(st: MesStation) {
 
 const visibleStations = computed<MesStation[]>(() => {
   if (!props.overview) return []
-  return lineMode.value === 'SLV'
+  const activeFilter = viewMode.value === '3d' ? lineMode.value : effective2dLineMode.value
+  if (activeFilter === 'ALL') return props.overview.stations
+  return activeFilter === 'SLV'
     ? props.overview.stations.filter((s) => s.lineCode === 'LINE-SLV-03')
     : props.overview.stations.filter((s) => s.lineCode !== 'LINE-SLV-03')
 })
@@ -220,11 +258,15 @@ async function changeStationStatus(stationCode: string, status: string) {
         <div class="canvas-header">
           <div>
             <div class="canvas-title">
-              <Zap :size="16" class="text-cyan" />
-              <span>WS-A1 数字化车间 2D 数字孪生组态</span>
+              <Box v-if="viewMode === '3d'" :size="16" class="text-cyan" />
+              <Zap v-else :size="16" class="text-cyan" />
+              <span>{{ viewMode === '3d' ? 'WS-A1 数字化车间 3D Three.js 产线状态孪生' : 'WS-A1 数字化车间 2D 数字孪生组态' }}</span>
             </div>
             <div class="canvas-desc">
-              工业总线实时遥测驱动 · 传送带流向脉冲指示 · 点击任意工位可在右侧检视遥测明细与控制联动
+              {{ viewMode === '3d'
+                ? 'Three.js 实时渲染全线运行态势 · 安灯信号柱与产线流动粒子驱动 · 点击 3D 机器可在右侧检视遥测与状态控制'
+                : '工业总线实时遥测驱动 · 传送带流向脉冲指示 · 点击任意工位可在右侧检视遥测明细与控制联动'
+              }}
             </div>
           </div>
 
@@ -232,16 +274,41 @@ async function changeStationStatus(stationCode: string, status: string) {
             <div class="segmented-control">
               <button
                 class="seg-btn"
-                :class="{ active: lineMode === 'SLV' }"
+                :class="{ active: viewMode === '2d' }"
+                @click="switchViewMode('2d')"
+              >
+                <LayoutGrid :size="12" style="margin-right: 4px; vertical-align: -1px;" />2D 组态
+              </button>
+              <button
+                class="seg-btn"
+                :class="{ active: viewMode === '3d' }"
+                @click="switchViewMode('3d')"
+              >
+                <Box :size="12" style="margin-right: 4px; vertical-align: -1px;" />3D Three.js
+              </button>
+            </div>
+
+            <div class="segmented-control">
+              <button
+                v-if="viewMode === '3d' && canAccessLine('LINE-SLV-03') && (canAccessLine('LINE-SMT-01') || canAccessLine('LINE-ASM-02'))"
+                class="seg-btn"
+                :class="{ active: lineMode === 'ALL' }"
+                @click="lineMode = 'ALL'"
+              >
+                全厂产线
+              </button>
+              <button
+                class="seg-btn"
+                :class="{ active: (viewMode === '3d' ? lineMode : effective2dLineMode) === 'SLV' }"
                 :disabled="!canAccessLine('LINE-SLV-03')"
                 :title="!canAccessLine('LINE-SLV-03') ? '当前账号产线域不包含 LINE-SLV-03' : undefined"
                 @click="lineMode = 'SLV'"
               >
-                空气衬套线 (LINE-SLV-03)
+                空气衬套线 (SLV-03)
               </button>
               <button
                 class="seg-btn"
-                :class="{ active: lineMode === 'SMT' }"
+                :class="{ active: (viewMode === '3d' ? lineMode : effective2dLineMode) === 'SMT' }"
                 :disabled="!canAccessLine('LINE-SMT-01') && !canAccessLine('LINE-ASM-02')"
                 :title="!canAccessLine('LINE-SMT-01') && !canAccessLine('LINE-ASM-02') ? '当前账号产线域不包含 SMT / ASM 产线' : undefined"
                 @click="lineMode = 'SMT'"
@@ -255,7 +322,16 @@ async function changeStationStatus(stationCode: string, status: string) {
           </div>
         </div>
 
-        <div class="svg-container">
+        <WorkshopTwin3DCanvas
+          v-if="viewMode === '3d'"
+          :lines="overview.lines"
+          :stations="overview.stations"
+          :selected-station-code="selectedStation?.stationCode || ''"
+          :line-filter="lineMode"
+          @select="(code) => (selectedStationCode = code)"
+        />
+
+        <div v-else class="svg-container">
           <svg viewBox="0 0 1060 430" class="twin-svg">
             <defs>
               <pattern id="twinGrid" width="28" height="28" patternUnits="userSpaceOnUse">
@@ -272,7 +348,7 @@ async function changeStationStatus(stationCode: string, status: string) {
             <rect width="1060" height="430" fill="url(#twinGrid)" rx="10" />
 
             <!-- ==================== 空气衬套 3 号线 (U型双层回路) ==================== -->
-            <template v-if="lineMode === 'SLV'">
+            <template v-if="effective2dLineMode === 'SLV'">
               <rect
                 x="20"
                 y="22"
